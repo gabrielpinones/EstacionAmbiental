@@ -75,29 +75,59 @@ for (b = bahia) assert(b[1][1] >= fondo_aula + t && b[1][1] + b[1][3] <= fondo
                        str(b[0], " fuera de la bahía"));
 
 // ---------- 2D ----------
+// Plantillas: línea punteada + tijera = recortar; esquinas en L = solo marca.
 module rect(r) translate([r[0], r[1]]) square([r[2], r[3]]);
-module ranura_tras(r) translate([r[0] + (r[2] - ranura.x)/2, r[1] + 4]) square(ranura);
+function ranura_rect(r) = [r[0] + (r[2] - ranura.x)/2, r[1] + 4, ranura.x, ranura.y];
 
-module muro_pizarra_2d() difference() {
-  square([largo_pizarra, alto]);
-  for (m = en_pizarra) ranura_tras(m[1]);
+huecos_pizarra = [for (m = en_pizarra) ranura_rect(m[1])];
+huecos_ventana = concat([vano], [for (m = en_ventana) ranura_rect(m[1])], [entrada_bahia_ventana]);
+huecos_ntc = concat([for (m = en_ntc) ranura_rect(m[1])], [entrada_bahia_ntc]);
+
+module muro_2d(largo, huecos) difference() {
+  square([largo, alto]);
+  for (h = huecos) rect(h);
 }
-module muro_ventana_2d() difference() {
-  square([fondo, alto]);
-  rect(vano);
-  for (m = en_ventana) ranura_tras(m[1]);
-  rect(entrada_bahia_ventana);
+module muro_pizarra_2d() muro_2d(largo_pizarra, huecos_pizarra);
+module muro_ventana_2d() muro_2d(fondo, huecos_ventana);
+module muro_ntc_2d() muro_2d(fondo, huecos_ntc);
+
+guion = 4;
+hueco = 2;
+// Guiones repartidos para que ambos extremos del segmento queden marcados.
+module segmento(a, b) {
+  L = norm(b - a);
+  k = max(2, floor((L + hueco) / (guion + hueco)));
+  d = min(guion, (L - (k - 1) * hueco) / k);
+  for (i = [0:k-1]) let(s = i * (L - d) / (k - 1))
+    hull() {
+      translate(a + (b - a) * s / L) square(linea, center = true);
+      translate(a + (b - a) * (s + d) / L) square(linea, center = true);
+    }
 }
-module muro_ntc_2d() difference() {
-  square([fondo, alto]);
-  for (m = en_ntc) ranura_tras(m[1]);
-  rect(entrada_bahia_ntc);
+module rect_punteado(r) {
+  e = [[r[0], r[1]], [r[0] + r[2], r[1]], [r[0] + r[2], r[1] + r[3]], [r[0], r[1] + r[3]]];
+  for (i = [0:3]) segmento(e[i], e[(i + 1) % 4]);
+}
+module tijera() {
+  for (m = [0, 1]) mirror([0, m]) {
+    translate([-4, 2.2]) difference() { circle(1.8, $fn = 24); circle(1.0, $fn = 24); }
+    hull() { translate([-2.4, 1.4]) circle(0.4, $fn = 12); translate([5, -1.2]) circle(0.15, $fn = 8); }
+  }
+}
+module tijera_junto(r) translate([r[0] - 8, r[1] + r[3]/2]) tijera();
+// Contorno de una pieza rectangular con sus huecos; la tijera interrumpe el borde inferior.
+module corte(tam, huecos = [], tijera_borde = true) {
+  difference() {
+    union() {
+      rect_punteado([0, 0, tam.x, tam.y]);
+      for (h = huecos) rect_punteado(h);
+    }
+    if (tijera_borde) translate([tam.x/2, 0]) square([14, 6], center = true);
+  }
+  if (tijera_borde) translate([tam.x/2, 0]) tijera();
+  for (h = huecos) tijera_junto(h);
 }
 
-module corte() difference() {
-  offset(delta = linea/2) children();
-  offset(delta = -linea/2) children();
-}
 module esquinas(r, k = 6) for (i = [0, 1], j = [0, 1])
   translate([r[0] + i*r[2], r[1] + j*r[3]]) mirror([i, 0]) mirror([0, j]) {
     square([k, linea]);
@@ -115,47 +145,62 @@ module escala(p) translate(p) {
   translate([25, 2]) text("50 mm", size = 3, halign = "center");
 }
 module rotulo(p, s) translate(p) text(s, size = 4);
+module leyenda(p) translate(p) {
+  translate([0, 11]) {
+    segmento([0, 0], [16, 0]);
+    translate([22, 0]) tijera();
+    translate([32, 0]) text("recortar (linea punteada)", size = 3.5, valign = "center");
+  }
+  esquinas([0, -3, 16, 6]);
+  translate([32, 0]) text("solo marca: no recortar", size = 3.5, valign = "center");
+}
 
 module hoja_pizarra() {
-  corte() muro_pizarra_2d();
+  corte([largo_pizarra, alto], huecos_pizarra);
   marca("PIZARRA", pizarra_dibujo);
   for (m = en_pizarra) marca(m[0], m[1]);
   rotulo([12, 138], "MURO PIZARRA - cara interior - carton 3 mm - imprimir al 100%");
+  leyenda([70, 12]);
   escala([12, 10]);
 }
 module hoja_ventana() {
-  corte() muro_ventana_2d();
+  corte([fondo, alto], huecos_ventana);
   for (m = en_ventana) marca(m[0], m[1]);
   rotulo([8, 138], "MURO VENTANA (izq.) - cara interior");
   rotulo([fondo_aula + t + 4, 120], "BAHIA");
   rotulo([fondo_aula + t + 4, 22], "entrada cables");
+  leyenda([100, 80]);
   escala([110, 60]);
 }
 module hoja_ntc() {
-  corte() muro_ntc_2d();
+  corte([fondo, alto], huecos_ntc);
   for (m = en_ntc) marca(m[0], m[1]);
   marca(boton_exterior[0], boton_exterior[1]);
   rotulo([8, 138], "MURO NTC (der.) - cara interior");
   rotulo([8, 120], "BAHIA");
   rotulo([8, 22], "entrada cables");
+  leyenda([8, 70]);
   escala([110, 100]);
 }
 module hoja_base() {
-  corte() square([ancho, fondo]);
+  corte([ancho, fondo]);
   marca("MURO PIZARRA", [t, fondo_aula, largo_pizarra, t]);
   for (b = bahia) marca(b[0], [b[1][0], b[1][1], b[1][2], b[1][3]]);
   for (p = pupitres) esquinas([p.x, p.y, pupitre.x, pupitre.y]);
   marca("PROFESOR", escritorio);
   rotulo([155, 90], "BASE - frente abierto abajo");
+  leyenda([155, 65]);
   escala([195, 8]);
 }
+module pieza(p, tam) translate(p) corte(tam, tijera_borde = false);
 module hoja_muebles() {
-  for (i = [0:5]) translate([5 + i * 35, 160]) corte() square(pupitre);
-  for (i = [0:11]) translate([5 + (i % 6) * 35, 130 - floor(i / 6) * 25]) corte() square([pupitre.y, alto_pupitre - t]);
-  translate([5, 75]) corte() square([escritorio[2], escritorio[3]]);
-  for (i = [0, 1]) translate([65 + i * 35, 75]) corte() square([escritorio[3], alto_escritorio - t]);
+  for (i = [0:5]) pieza([5 + i * 35, 160], pupitre);
+  for (i = [0:11]) pieza([5 + (i % 6) * 35, 130 - floor(i / 6) * 25], [pupitre.y, alto_pupitre - t]);
+  pieza([5, 75], [escritorio[2], escritorio[3]]);
+  for (i = [0, 1]) pieza([65 + i * 35, 75], [escritorio[3], alto_escritorio - t]);
   rotulo([5, 60], "MUEBLES: 6 cubiertas 30x20, 12 patas 20x17,");
   rotulo([5, 52], "escritorio 50x25 + 2 patas 25x22");
+  leyenda([80, 25]);
   escala([5, 30]);
 }
 
